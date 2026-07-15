@@ -6,7 +6,7 @@ This shortcut forces the hide mode, then waits for the dismissal animation
 before taking and saving the screenshot.
 */
 
-#define name 自动关闭控制中心截图
+#define name 截图
 #define color blue
 #define glyph camera
 #define version 26

@@ -30,7 +30,7 @@ jobs:
           "$CHERRI" src/control-center-auto-dismiss-screenshot.cherri --skip-sign --no-ansi
           "$CHERRI" src/safari-full-page.cherri --skip-sign --no-ansi
           test -s "src/控制中心截图_unsigned.shortcut"
-          test -s "src/自动关闭控制中心截图_unsigned.shortcut"
+          test -s "src/截图_unsigned.shortcut"
           test -s "src/Safari 网页长截图_unsigned.shortcut"
 
       - name: Remove generated validation files
