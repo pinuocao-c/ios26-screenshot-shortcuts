@@ -10,7 +10,7 @@
    ```sh
    mkdir -p dist
    cherri src/control-center-screenshot.cherri -o dist/控制中心截图.shortcut
-   cherri src/control-center-auto-dismiss-screenshot.cherri -o dist/自动关闭控制中心截图.shortcut
+   cherri src/control-center-auto-dismiss-screenshot.cherri -o dist/截图.shortcut
    cherri src/safari-full-page.cherri -o dist/Safari网页长截图.shortcut
    ```
 
@@ -53,5 +53,5 @@ HubSign 会接收快捷指令结构并把签名结果返回。对于正式或隐
 - 在短网页、长网页和图片密集网页上验证 Safari 版本。
 - 验证无输入运行 Safari 版本时会显示说明。
 - 检查两个快捷指令的隐私权限与动作列表。
-- 从控制中心运行“自动关闭控制中心截图”，验证“显示控制中心”操作会先隐藏控制中心。
+- 从控制中心运行“截图”，验证“隐藏控制中心”操作会先收起控制中心。
 - 计算发布文件的 SHA-256，并把校验值写入 Release 说明。

@@ -5,12 +5,12 @@
 ## 推荐安装
 
 1. 打开 [最新 Release](https://github.com/pinuocao-c/ios26-screenshot-shortcuts/releases/latest)。
-2. 在 Assets 中下载 `ios26-auto-dismiss-screenshot.shortcut`。安装后在“快捷指令”App 中显示的名称仍是“自动关闭控制中心截图”。
+2. 在 Assets 中下载 `screenshot.shortcut`。安装后在“快捷指令”App 中显示的名称是“截图”。
 3. 在 iPhone 的“文件”App 中轻点该文件。
 4. 检查操作后轻点“添加快捷指令”。
 5. 按照 [详细安装说明](docs/INSTALL.md) 把它加入控制中心。
 
-> 请安装 v0.3.1 或更新版本。v0.3.0 的控制中心操作缺少 `hide` 参数，只会显示控制中心。
+> 请安装 v0.3.2 或更新版本。v0.3.0 的控制中心操作缺少 `hide` 参数，只会显示控制中心。
 
 ## 工作原理
 
@@ -22,7 +22,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `自动关闭控制中心截图.shortcut` | 推荐版本；自动隐藏控制中心，0.3 秒后截图并保存 |
+| `截图.shortcut` | 推荐版本；自动隐藏控制中心，0.3 秒后截图并保存 |
 | `控制中心截图.shortcut` | 旧式手动版本；等待 2 秒、打开“标记”、完成后保存 |
 | `Safari 网页长截图.shortcut` | 从 Safari 共享表单导出网页长图片或 PDF |
 
