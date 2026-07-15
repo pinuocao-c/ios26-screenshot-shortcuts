@@ -1,0 +1,22 @@
+/*
+Control Center Screenshot for iOS 26
+
+Important: Apple's Take Screenshot action captures only the currently visible
+screen. It does not expose the native Full Page screenshot interface.
+*/
+
+#define name 控制中心截图
+#define color blue
+#define glyph camera
+#define version 26
+
+#include 'actions/media'
+#include 'actions/documents'
+#include 'actions/photos'
+
+comment('等待 2 秒，便于关闭控制中心；随后截取当前可视屏幕，打开标记编辑器，并在完成后存入“最近项目”。')
+
+wait(2)
+@screenshot = takeScreenshot()
+@editedScreenshot = markup(@screenshot)
+savePhoto(@editedScreenshot, "Recents")

@@ -1,0 +1,37 @@
+name: Validate shortcut sources
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Cherri 2.3.0
+        run: |
+          curl -fsSL \
+            https://github.com/electrikmilk/cherri/releases/download/v2.3.0/cherri_linux-x86_64.zip \
+            -o /tmp/cherri.zip
+          unzip -q /tmp/cherri.zip -d /tmp/cherri
+          CHERRI="$(find /tmp/cherri -type f -name cherri -print -quit)"
+          test -n "$CHERRI"
+          chmod +x "$CHERRI"
+          echo "CHERRI=$CHERRI" >> "$GITHUB_ENV"
+
+      - name: Compile unsigned validation builds
+        run: |
+          "$CHERRI" src/control-center-screenshot.cherri --skip-sign --no-ansi
+          "$CHERRI" src/control-center-auto-dismiss-screenshot.cherri --skip-sign --no-ansi
+          "$CHERRI" src/safari-full-page.cherri --skip-sign --no-ansi
+          test -s "src/控制中心截图_unsigned.shortcut"
+          test -s "src/自动关闭控制中心截图_unsigned.shortcut"
+          test -s "src/Safari 网页长截图_unsigned.shortcut"
+
+      - name: Remove generated validation files
+        run: rm -f src/*_unsigned.shortcut

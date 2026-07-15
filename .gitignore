@@ -1,0 +1,4 @@
+.DS_Store
+*.unsigned.shortcut
+*_unsigned.shortcut
+build/

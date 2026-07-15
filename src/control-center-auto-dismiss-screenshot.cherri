@@ -1,0 +1,27 @@
+/*
+Auto-dismiss Control Center Screenshot for iOS 26
+
+Apple's Show Control Center action has explicit show, hide, and toggle modes.
+This shortcut forces the hide mode, then waits for the dismissal animation
+before taking and saving the screenshot.
+*/
+
+#define name 自动关闭控制中心截图
+#define color blue
+#define glyph camera
+#define version 26
+
+#include 'actions/device'
+#include 'actions/media'
+#include 'actions/photos'
+
+action 'com.apple.ShortcutsActions.ShowControlCenterAction' hideControlCenter() {
+    "operation": "hide"
+}
+
+comment('请只从控制中心运行。第一步被明确设为“隐藏控制中心”；等待 0.3 秒避开退出动画，然后截取原 App 并保存到“最近项目”。')
+
+hideControlCenter()
+wait(0.3)
+@screenshot = takeScreenshot()
+savePhoto(@screenshot)

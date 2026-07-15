@@ -1,0 +1,32 @@
+/*
+Safari Full Page Export for iOS 26
+
+Run this shortcut from the Safari share sheet. It turns the shared webpage
+into a PDF, then lets the user save the PDF or create one vertically combined
+long image.
+*/
+
+#define name Safari 网页长截图
+#define color blue
+#define glyph document
+#define inputs webpage, url
+#define from sharesheet
+#define noinput stopwith "请在 Safari 中打开网页，轻点共享，然后运行此快捷指令。"
+#define version 26
+
+#include 'actions/pdf'
+#include 'actions/images'
+#include 'actions/documents'
+#include 'actions/photos'
+
+@pdf = makePDF(ShortcutInput, false, "Append")
+
+menu "选择导出格式" {
+    item "长图片（存入照片）":
+        @pages = makeImageFromPDFPage(@pdf, "RGB", "150")
+        @longImage = combineImages(@pages, "Vertically", 0)
+        @editedImage = markup(@longImage)
+        savePhoto(@editedImage, "Recents")
+    item "PDF（存入文件）":
+        saveFilePrompt(@pdf, false)
+}
