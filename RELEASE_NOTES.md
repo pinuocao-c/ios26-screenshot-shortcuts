@@ -16,6 +16,13 @@
 - 操作顺序为：隐藏控制中心、等待 0.3 秒、拍摄截屏、保存到照片。
 - 签名文件具有 Apple 快捷指令签名容器头。
 
+## Release 资产
+
+- `ios26-auto-dismiss-screenshot.shortcut`：推荐的自动隐藏控制中心版本。
+- `ios26-manual-control-center-screenshot.shortcut`：需要手动关闭控制中心并打开“标记”的旧式版本。
+- `safari-full-page-export.shortcut`：Safari 网页长图片或 PDF 导出版本。
+- `ios26-screenshot-shortcuts-v0.3.1.zip`：完整源码、文档与签名文件。
+
 ## 调整建议
 
 如果某些设备偶尔截到控制中心退出动画，将等待时间改为 0.5 秒；不建议完全删除等待操作。

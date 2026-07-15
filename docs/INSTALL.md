@@ -4,7 +4,7 @@
 
 1. 使用 iPhone 打开仓库的 [最新 Release](https://github.com/pinuocao-c/ios26-screenshot-shortcuts/releases/latest)。
 2. 展开 Assets。
-3. 下载 `自动关闭控制中心截图.shortcut`。
+3. 下载 `ios26-auto-dismiss-screenshot.shortcut`。安装后显示的快捷指令名称是“自动关闭控制中心截图”。
 4. 在 Safari 下载列表或“文件”App 中轻点该文件。
 5. iOS 会打开“快捷指令”App。检查操作后轻点“添加快捷指令”。
 
