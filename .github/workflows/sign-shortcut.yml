@@ -1,0 +1,42 @@
+name: Sign iOS Shortcut
+
+on:
+  workflow_dispatch:
+    inputs:
+      input_path:
+        description: Repository path of the unsigned .shortcut file
+        required: true
+        default: src/长截图文字容错版3段_unsigned.shortcut
+      output_name:
+        description: Signed shortcut filename
+        required: true
+        default: 长截图文字容错版3段.shortcut
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign for anyone
+        env:
+          INPUT_PATH: ${{ inputs.input_path }}
+          OUTPUT_NAME: ${{ inputs.output_name }}
+        run: |
+          test -s "$INPUT_PATH"
+          mkdir -p signed
+          /usr/bin/shortcuts sign \
+            --mode anyone \
+            --input "$INPUT_PATH" \
+            --output "signed/$OUTPUT_NAME"
+          test -s "signed/$OUTPUT_NAME"
+
+      - name: Upload signed shortcut
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-shortcut
+          path: signed/*.shortcut
+          if-no-files-found: error

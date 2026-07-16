@@ -1,0 +1,1015 @@
+/*
+Background-friendly fast long screenshot for iOS 26.
+
+This version is calibrated for the guided 65%-to-35% drag. It searches only a
+small area around the observed 42.5% viewport displacement and scores two whole
+bands instead of six tiles. After the triple vibration all screenshots are
+already captured, so the user may leave the source app while processing.
+*/
+
+#define name 长截图文字容错版3段
+#define color blue
+#define glyph crop
+#define version 26
+
+#include 'actions/device'
+#include 'actions/crypto'
+#include 'actions/images'
+#include 'actions/math'
+#include 'actions/media'
+#include 'actions/photos'
+#include 'actions/text'
+
+action 'com.apple.ShortcutsActions.ShowControlCenterAction' hideControlCenter() {
+    "operation": "hide"
+}
+
+action 'image.combine' combineImagesIOS26(
+    variable images: 'WFInput',
+    text mode: 'WFImageCombineMode',
+    number spacing: 'WFImageCombineSpacing'
+)
+
+@segmentCount = 3
+
+hideControlCenter()
+wait(1.00)
+
+@screens = []
+const firstCapture = takeScreenshot()
+@screens += firstCapture
+
+const remainingCaptures = @segmentCount - 1
+repeat captureIndex for remainingCaptures {
+    // Double vibration: drag upward from about 65% to 35% and keep holding.
+    vibrate()
+    wait(0.10)
+    vibrate()
+    wait(1.20)
+
+    // Single vibration: release. Capture after inertial scrolling has stopped.
+    vibrate()
+    wait(0.70)
+    const nextCapture = takeScreenshot()
+    @screens += nextCapture
+    wait(0.25)
+}
+
+// Triple vibration means capture is complete. No later action reads the screen.
+vibrate()
+wait(0.08)
+vibrate()
+wait(0.08)
+vibrate()
+showNotification(
+    "三张截图已经完成。现在可以切换应用或返回桌面，快捷指令将在后台继续拼接。",
+    "正在后台生成长截图",
+    true
+)
+
+const firstImageValue = getFirstItem(@screens)
+@firstImage = firstImageValue
+const widthValue = getImageDetail(@firstImage, "Width")
+const heightValue = getImageDetail(@firstImage, "Height")
+@screenWidth = number(widthValue)
+@screenHeight = number(heightValue)
+
+const innerWidthRaw = @screenWidth * 0.88
+@innerWidth = round(innerWidthRaw, "Integer")
+
+const referenceYRaw = @screenHeight * 0.18
+@referenceY = round(referenceYRaw, "Integer")
+const referenceBandHeightRaw = @screenHeight * 0.16
+@referenceBandHeight = round(referenceBandHeightRaw, "Integer")
+const validationYRaw = @screenHeight * 0.24
+@validationY = round(validationYRaw, "Integer")
+const validationBandHeightRaw = @screenHeight * 0.06
+@validationBandHeight = round(validationBandHeightRaw, "Integer")
+
+// Manual scrolling varies much more than the old calibrated gesture. Cover
+// 25%-65% of the viewport with a cheap 1% coarse grid, then refine only the
+// best candidates pixel by pixel.
+const expectedShiftRaw = @screenHeight * 0.425
+@expectedShift = round(expectedShiftRaw, "Integer")
+const searchMinimumRaw = @screenHeight * 0.25
+@searchMinimum = round(searchMinimumRaw, "Integer")
+const searchMaximumRaw = @screenHeight * 0.65
+@searchMaximum = round(searchMaximumRaw, "Integer")
+const coarseStepRaw = @screenHeight * 0.01
+@coarseStep = round(coarseStepRaw, "Integer")
+const searchSpanRaw = @searchMaximum - @searchMinimum
+const coarseCountBaseRaw = searchSpanRaw / @coarseStep
+@coarseCount = floor(coarseCountBaseRaw, "Integer")
+const coarseCountWithEndpointRaw = @coarseCount + 1
+@coarseCount = coarseCountWithEndpointRaw
+const fineRadiusRaw = @coarseStep / 2
+@fineRadius = round(fineRadiusRaw, "Integer")
+const fineCountDoubleRaw = @fineRadius * 2
+const fineCountRaw = fineCountDoubleRaw + 1
+@fineCount = round(fineCountRaw, "Integer")
+
+const bottomBandHeightRaw = @screenHeight * 0.04
+@bottomBandHeight = round(bottomBandHeightRaw, "Integer")
+// Overestimating a fixed bottom control is safe: the omitted scrollable
+// pixels are recovered from the next screenshot. Underestimating it loses
+// content, as happened with the Settings search bar. Keep a conservative
+// 20% minimum and let detection increase it only when necessary.
+const conservativeBottomCutRaw = @screenHeight * 0.20
+@conservativeBottomCut = round(
+    conservativeBottomCutRaw,
+    "Integer"
+)
+const baseContentEndRaw = @screenHeight - @conservativeBottomCut
+@baseContentEnd = round(baseContentEndRaw, "Integer")
+// For dense text, move each seam upward to the nearest low-complexity
+// horizontal strip. A small displacement error is then hidden inside line
+// spacing instead of cutting through glyphs.
+const seamGapSpanRaw = @screenHeight * 0.05
+@seamGapSpan = round(seamGapSpanRaw, "Integer")
+const seamGapStepRaw = @screenHeight * 0.002
+@seamGapStep = round(seamGapStepRaw, "Integer")
+const seamGapBandHeightRaw = @screenHeight * 0.002
+@seamGapBandHeight = round(
+    seamGapBandHeightRaw,
+    "Integer"
+)
+const seamGapCountBaseRaw = @seamGapSpan / @seamGapStep
+@seamGapCount = floor(seamGapCountBaseRaw, "Integer")
+const seamGapCountWithEndpointRaw = @seamGapCount + 1
+@seamGapCount = seamGapCountWithEndpointRaw
+
+@detectedShifts = []
+@detectedCuts = []
+@largestBottomCut = number(@conservativeBottomCut)
+@allSeamsValid = 1
+@failedScreenIndex = 0
+@lastBestScore = 0
+@lastSecondScore = 0
+@lastDetectedShift = 0
+@lastCoarseCount = 0
+@lastFineCount = 0
+@lastTextMode = 0
+@lastOCRFound = 0
+@lastExactFound = 0
+@score: number
+@fineScore: number
+@scoreMargin: number
+
+@previousOriginal = @firstImage
+const firstAnalysis = cropImage(
+    @firstImage,
+    "{@innerWidth}",
+    "{@screenHeight}",
+    "Center"
+)
+@previousAnalysis = firstAnalysis
+
+@screenIndex = 0
+for currentScreenValue in @screens {
+    const nextScreenIndexRaw = @screenIndex + 1
+    @screenIndex = nextScreenIndexRaw
+
+    if @screenIndex > 1 {
+        if @allSeamsValid == 1 {
+            @currentOriginal = @currentScreenValue
+            const currentAnalysisValue = cropImage(
+                @currentOriginal,
+                "{@innerWidth}",
+                "{@screenHeight}",
+                "Center"
+            )
+            @currentAnalysis = currentAnalysisValue
+
+            // Reference feature 1.
+            const currentReferenceEndRaw = @referenceY + @referenceBandHeight
+            @currentReferenceEnd = round(currentReferenceEndRaw, "Integer")
+            const currentReferenceTop = cropImage(
+                @currentAnalysis,
+                "{@innerWidth}",
+                "{@currentReferenceEnd}",
+                "Top Left"
+            )
+            const currentReferenceBand = cropImage(
+                currentReferenceTop,
+                "{@innerWidth}",
+                "{@referenceBandHeight}",
+                "Bottom Left"
+            )
+            const currentReferenceSmall = resizeImage(
+                currentReferenceBand,
+                "96",
+                "24"
+            )
+            const currentReferenceJPEG = convertToJPEG(
+                currentReferenceSmall,
+                0.20,
+                false
+            )
+            const currentReferenceLowJPEG = convertToJPEG(
+                currentReferenceSmall,
+                0.10,
+                false
+            )
+            const currentReferenceHighJPEG = convertToJPEG(
+                currentReferenceSmall,
+                0.40,
+                false
+            )
+            const currentReferenceLowHashValue = hash(
+                currentReferenceLowJPEG,
+                "MD5"
+            )
+            @currentReferenceLowHash = "{currentReferenceLowHashValue}"
+            const currentReferenceHighHashValue = hash(
+                currentReferenceHighJPEG,
+                "MD5"
+            )
+            @currentReferenceHighHash = "{currentReferenceHighHashValue}"
+            const currentReferenceSizeValue = getImageDetail(
+                currentReferenceJPEG,
+                "File Size"
+            )
+            const currentReferenceLowSizeValue = getImageDetail(
+                currentReferenceLowJPEG,
+                "File Size"
+            )
+            const currentReferenceHighSizeValue = getImageDetail(
+                currentReferenceHighJPEG,
+                "File Size"
+            )
+            @currentReferenceSize = number(currentReferenceSizeValue)
+            @currentReferenceLowSize = number(
+                currentReferenceLowSizeValue
+            )
+            @currentReferenceHighSize = number(
+                currentReferenceHighSizeValue
+            )
+
+            // Reference feature 2.
+            const currentValidationEndRaw = @validationY + @validationBandHeight
+            @currentValidationEnd = round(currentValidationEndRaw, "Integer")
+            const currentValidationTop = cropImage(
+                @currentAnalysis,
+                "{@innerWidth}",
+                "{@currentValidationEnd}",
+                "Top Left"
+            )
+            const currentValidationBand = cropImage(
+                currentValidationTop,
+                "{@innerWidth}",
+                "{@validationBandHeight}",
+                "Bottom Left"
+            )
+            const currentValidationSmall = resizeImage(
+                currentValidationBand,
+                "96",
+                "24"
+            )
+            const currentValidationJPEG = convertToJPEG(
+                currentValidationSmall,
+                0.20,
+                false
+            )
+            const currentValidationHashValue = hash(
+                currentValidationJPEG,
+                "MD5"
+            )
+            @currentValidationHash = "{currentValidationHashValue}"
+            const currentValidationSizeValue = getImageDetail(
+                currentValidationJPEG,
+                "File Size"
+            )
+            @currentValidationSize = number(currentValidationSizeValue)
+
+            // Coarse scan every three pixels through the calibrated envelope.
+            @bestScore = 999999
+            @secondScore = 999999
+            @thirdScore = 999999
+            @bestShift = @expectedShift
+            @secondShift = @expectedShift
+            @thirdShift = @expectedShift
+            @coarseEvaluationCount = 0
+            @candidateShift = @searchMinimum
+
+            repeat coarseIndex for @coarseCount {
+                const candidateReferenceYRaw = @referenceY + @candidateShift
+                @candidateReferenceY = round(
+                    candidateReferenceYRaw,
+                    "Integer"
+                )
+                const candidateReferenceEndRaw = @candidateReferenceY + @referenceBandHeight
+                @candidateReferenceEnd = round(
+                    candidateReferenceEndRaw,
+                    "Integer"
+                )
+                const candidateValidationYRaw = @validationY + @candidateShift
+                @candidateValidationY = round(
+                    candidateValidationYRaw,
+                    "Integer"
+                )
+                const candidateValidationEndRaw = @candidateValidationY + @validationBandHeight
+                @candidateValidationEnd = round(
+                    candidateValidationEndRaw,
+                    "Integer"
+                )
+
+                if @candidateValidationEnd <= @screenHeight {
+                    const candidateReferenceTop = cropImage(
+                        @previousAnalysis,
+                        "{@innerWidth}",
+                        "{@candidateReferenceEnd}",
+                        "Top Left"
+                    )
+                    const candidateReferenceBand = cropImage(
+                        candidateReferenceTop,
+                        "{@innerWidth}",
+                        "{@referenceBandHeight}",
+                        "Bottom Left"
+                    )
+                    const candidateReferenceSmall = resizeImage(
+                        candidateReferenceBand,
+                        "96",
+                        "24"
+                    )
+                    const candidateReferenceJPEG = convertToJPEG(
+                        candidateReferenceSmall,
+                        0.20,
+                        false
+                    )
+                    const candidateReferenceSizeValue = getImageDetail(
+                        candidateReferenceJPEG,
+                        "File Size"
+                    )
+                    @candidateReferenceSize = number(
+                        candidateReferenceSizeValue
+                    )
+
+                    const candidateValidationTop = cropImage(
+                        @previousAnalysis,
+                        "{@innerWidth}",
+                        "{@candidateValidationEnd}",
+                        "Top Left"
+                    )
+                    const candidateValidationBand = cropImage(
+                        candidateValidationTop,
+                        "{@innerWidth}",
+                        "{@validationBandHeight}",
+                        "Bottom Left"
+                    )
+                    const candidateValidationSmall = resizeImage(
+                        candidateValidationBand,
+                        "96",
+                        "24"
+                    )
+                    const candidateValidationJPEG = convertToJPEG(
+                        candidateValidationSmall,
+                        0.20,
+                        false
+                    )
+                    const candidateValidationSizeValue = getImageDetail(
+                        candidateValidationJPEG,
+                        "File Size"
+                    )
+                    @candidateValidationSize = number(
+                        candidateValidationSizeValue
+                    )
+
+                    const referenceDifferenceRaw = @candidateReferenceSize - @currentReferenceSize
+                    const referenceDifference = calculate(
+                        "abs(x)",
+                        referenceDifferenceRaw
+                    )
+                    const validationDifferenceRaw = @candidateValidationSize - @currentValidationSize
+                    const validationDifference = calculate(
+                        "abs(x)",
+                        validationDifferenceRaw
+                    )
+                    const scoreRaw = referenceDifference + validationDifference
+                    @score = scoreRaw
+                    const nextCoarseCountRaw = @coarseEvaluationCount + 1
+                    @coarseEvaluationCount = nextCoarseCountRaw
+
+                    if @score < @bestScore {
+                        @thirdScore = @secondScore
+                        @thirdShift = @secondShift
+                        @secondScore = @bestScore
+                        @secondShift = @bestShift
+                        @bestScore = @score
+                        @bestShift = @candidateShift
+                    } else {
+                        if @score < @secondScore {
+                            @thirdScore = @secondScore
+                            @thirdShift = @secondShift
+                            @secondScore = @score
+                            @secondShift = @candidateShift
+                        } else {
+                            if @score < @thirdScore {
+                                @thirdScore = @score
+                                @thirdShift = @candidateShift
+                            }
+                        }
+                    }
+                }
+
+                const nextCandidateShiftRaw = @candidateShift + @coarseStep
+                @candidateShift = nextCandidateShiftRaw
+            }
+
+            // Only enable OCR for genuinely dense continuous text. Settings,
+            // menus and ordinary lists contain some labels, but their row
+            // boundaries make OCR unstable and are better handled by the
+            // two-band image score. Dense chats/documents still use OCR to
+            // reject visually repetitive false seams.
+            const ocrReferenceRawText = extractImageText(
+                currentReferenceBand
+            )
+            const ocrReferenceLowerText = lowercase(ocrReferenceRawText)
+            const ocrReferenceNormalizedText = replaceText(
+                '[\s\p{P}\p{S}]+',
+                "",
+                ocrReferenceLowerText,
+                true,
+                true
+            )
+            @ocrReferenceText = "{ocrReferenceNormalizedText}"
+            const ocrReferenceCharacterCount = count(
+                @ocrReferenceText,
+                "Characters"
+            )
+            @textMode = 0
+            @ocrCenterFound = 0
+            @ocrSelectedCenter = @bestShift
+            @ocrCenters = []
+            @ocrCenters += @bestShift
+            @ocrCenters += @secondShift
+            @ocrCenters += @thirdShift
+            if ocrReferenceCharacterCount > 40 {
+                @textMode = 1
+                @ocrRequiredMatches = 3
+                // Extract five spaced four-character anchors in one regular
+                // expression. Avoid Split Text with an empty separator: on
+                // some iOS 26 builds that empty field becomes Ask Each Time.
+                const ocrReferenceAnchorMatches = matchText(
+                    '^.(.{4}).{4}(.{4}).{4}(.{4}).{4}(.{4}).{4}(.{4})',
+                    @ocrReferenceText,
+                    true
+                )
+                const ocrAnchorOneValue = getMatchGroup(
+                    ocrReferenceAnchorMatches,
+                    1
+                )
+                const ocrAnchorTwoValue = getMatchGroup(
+                    ocrReferenceAnchorMatches,
+                    2
+                )
+                const ocrAnchorThreeValue = getMatchGroup(
+                    ocrReferenceAnchorMatches,
+                    3
+                )
+                const ocrAnchorFourValue = getMatchGroup(
+                    ocrReferenceAnchorMatches,
+                    4
+                )
+                const ocrAnchorFiveValue = getMatchGroup(
+                    ocrReferenceAnchorMatches,
+                    5
+                )
+                @ocrAnchorOne = "{ocrAnchorOneValue}"
+                @ocrAnchorTwo = "{ocrAnchorTwoValue}"
+                @ocrAnchorThree = "{ocrAnchorThreeValue}"
+                @ocrAnchorFour = "{ocrAnchorFourValue}"
+                @ocrAnchorFive = "{ocrAnchorFiveValue}"
+
+                for ocrCenterValue in @ocrCenters {
+                    if @ocrCenterFound == 0 {
+                        @ocrCenter = number(@ocrCenterValue)
+                        const ocrCandidateYRaw = @referenceY + @ocrCenter
+                        @ocrCandidateY = round(
+                            ocrCandidateYRaw,
+                            "Integer"
+                        )
+                        const ocrCandidateEndRaw = @ocrCandidateY + @referenceBandHeight
+                        @ocrCandidateEnd = round(
+                            ocrCandidateEndRaw,
+                            "Integer"
+                        )
+
+                        if @ocrCandidateEnd <= @screenHeight {
+                            const ocrCandidateTop = cropImage(
+                                @previousAnalysis,
+                                "{@innerWidth}",
+                                "{@ocrCandidateEnd}",
+                                "Top Left"
+                            )
+                            const ocrCandidateBand = cropImage(
+                                ocrCandidateTop,
+                                "{@innerWidth}",
+                                "{@referenceBandHeight}",
+                                "Bottom Left"
+                            )
+                            const ocrCandidateRawText = extractImageText(
+                                ocrCandidateBand
+                            )
+                            const ocrCandidateLowerText = lowercase(
+                                ocrCandidateRawText
+                            )
+                            const ocrCandidateNormalizedText = replaceText(
+                                '[\s\p{P}\p{S}]+',
+                                "",
+                                ocrCandidateLowerText,
+                                true,
+                                true
+                            )
+                            @ocrCandidateText = "{ocrCandidateNormalizedText}"
+                            const ocrCandidateCharacterCount = count(
+                                @ocrCandidateText,
+                                "Characters"
+                            )
+
+                            if ocrCandidateCharacterCount > 8 {
+                                @ocrAnchorMatches = 0
+
+                                if @ocrCandidateText contains @ocrAnchorOne {
+                                    const ocrAnchorMatchesAfterOneRaw = @ocrAnchorMatches + 1
+                                    @ocrAnchorMatches = round(
+                                        ocrAnchorMatchesAfterOneRaw,
+                                        "Integer"
+                                    )
+                                }
+                                if @ocrCandidateText contains @ocrAnchorTwo {
+                                    const ocrAnchorMatchesAfterTwoRaw = @ocrAnchorMatches + 1
+                                    @ocrAnchorMatches = round(
+                                        ocrAnchorMatchesAfterTwoRaw,
+                                        "Integer"
+                                    )
+                                }
+                                if @ocrCandidateText contains @ocrAnchorThree {
+                                    const ocrAnchorMatchesAfterThreeRaw = @ocrAnchorMatches + 1
+                                    @ocrAnchorMatches = round(
+                                        ocrAnchorMatchesAfterThreeRaw,
+                                        "Integer"
+                                    )
+                                }
+                                if @ocrCandidateText contains @ocrAnchorFour {
+                                    const ocrAnchorMatchesAfterFourRaw = @ocrAnchorMatches + 1
+                                    @ocrAnchorMatches = round(
+                                        ocrAnchorMatchesAfterFourRaw,
+                                        "Integer"
+                                    )
+                                }
+                                if @ocrCandidateText contains @ocrAnchorFive {
+                                    const ocrAnchorMatchesAfterFiveRaw = @ocrAnchorMatches + 1
+                                    @ocrAnchorMatches = round(
+                                        ocrAnchorMatchesAfterFiveRaw,
+                                        "Integer"
+                                    )
+                                }
+
+                                if @ocrAnchorMatches >= @ocrRequiredMatches {
+                                    @ocrCenterFound = 1
+                                    @ocrSelectedCenter = @ocrCenter
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pixel-refine half a coarse step on either side of the strongest
+            // candidates. This covers every integer displacement in the wide
+            // search without scanning the full range one pixel at a time.
+            @fineCenters = []
+            if @textMode == 1 {
+                if @ocrCenterFound == 1 {
+                    @fineCenters += @ocrSelectedCenter
+                } else {
+                    // OCR is advisory, never a hard gate. Line-boundary
+                    // changes can make all text anchors miss even when the
+                    // coarse image candidates contain the correct seam.
+                    @fineCenters += @bestShift
+                    @fineCenters += @secondShift
+                    @fineCenters += @thirdShift
+                }
+            } else {
+                @fineCenters += @bestShift
+                @fineCenters += @secondShift
+                @fineCenters += @thirdShift
+            }
+            @fineBestScore = 999999
+            @fineSecondScore = 999999
+            @fineBestShift = @bestShift
+            @fineSecondShift = @bestShift
+            @fineEvaluationCount = 0
+            @fineExactFound = 0
+
+            for fineCenterValue in @fineCenters {
+                @fineCenter = number(@fineCenterValue)
+                const fineStartRaw = @fineCenter - @fineRadius
+                @fineShift = round(fineStartRaw, "Integer")
+
+                repeat fineIndex for @fineCount {
+                    if @fineExactFound == 0 {
+                        const fineReferenceYRaw = @referenceY + @fineShift
+                        @fineReferenceY = round(fineReferenceYRaw, "Integer")
+                        const fineReferenceEndRaw = @fineReferenceY + @referenceBandHeight
+                        @fineReferenceEnd = round(fineReferenceEndRaw, "Integer")
+                        const fineValidationYRaw = @validationY + @fineShift
+                        @fineValidationY = round(fineValidationYRaw, "Integer")
+                        const fineValidationEndRaw = @fineValidationY + @validationBandHeight
+                        @fineValidationEnd = round(fineValidationEndRaw, "Integer")
+
+                        if @fineValidationEnd <= @screenHeight {
+                        const fineReferenceTop = cropImage(
+                            @previousAnalysis,
+                            "{@innerWidth}",
+                            "{@fineReferenceEnd}",
+                            "Top Left"
+                        )
+                        const fineReferenceBand = cropImage(
+                            fineReferenceTop,
+                            "{@innerWidth}",
+                            "{@referenceBandHeight}",
+                            "Bottom Left"
+                        )
+                        const fineReferenceSmall = resizeImage(
+                            fineReferenceBand,
+                            "96",
+                            "24"
+                        )
+                        const fineReferenceLowJPEG = convertToJPEG(
+                            fineReferenceSmall,
+                            0.10,
+                            false
+                        )
+                        const fineReferenceHighJPEG = convertToJPEG(
+                            fineReferenceSmall,
+                            0.40,
+                            false
+                        )
+                        const fineReferenceLowHashValue = hash(
+                            fineReferenceLowJPEG,
+                            "MD5"
+                        )
+                        @fineReferenceLowHash = "{fineReferenceLowHashValue}"
+                        const fineReferenceHighHashValue = hash(
+                            fineReferenceHighJPEG,
+                            "MD5"
+                        )
+                        @fineReferenceHighHash = "{fineReferenceHighHashValue}"
+                        const fineReferenceLowSizeValue = getImageDetail(
+                            fineReferenceLowJPEG,
+                            "File Size"
+                        )
+                        const fineReferenceHighSizeValue = getImageDetail(
+                            fineReferenceHighJPEG,
+                            "File Size"
+                        )
+                        @fineReferenceLowSize = number(
+                            fineReferenceLowSizeValue
+                        )
+                        @fineReferenceHighSize = number(
+                            fineReferenceHighSizeValue
+                        )
+
+                        const fineValidationTop = cropImage(
+                            @previousAnalysis,
+                            "{@innerWidth}",
+                            "{@fineValidationEnd}",
+                            "Top Left"
+                        )
+                        const fineValidationBand = cropImage(
+                            fineValidationTop,
+                            "{@innerWidth}",
+                            "{@validationBandHeight}",
+                            "Bottom Left"
+                        )
+                        const fineValidationSmall = resizeImage(
+                            fineValidationBand,
+                            "96",
+                            "24"
+                        )
+                        const fineValidationJPEG = convertToJPEG(
+                            fineValidationSmall,
+                            0.20,
+                            false
+                        )
+                        const fineValidationHashValue = hash(
+                            fineValidationJPEG,
+                            "MD5"
+                        )
+                        @fineValidationHash = "{fineValidationHashValue}"
+                        const fineValidationSizeValue = getImageDetail(
+                            fineValidationJPEG,
+                            "File Size"
+                        )
+                        @fineValidationSize = number(
+                            fineValidationSizeValue
+                        )
+
+                        const fineReferenceLowDifferenceRaw = @fineReferenceLowSize - @currentReferenceLowSize
+                        const fineReferenceLowDifference = calculate(
+                            "abs(x)",
+                            fineReferenceLowDifferenceRaw
+                        )
+                        const fineReferenceHighDifferenceRaw = @fineReferenceHighSize - @currentReferenceHighSize
+                        const fineReferenceHighDifference = calculate(
+                            "abs(x)",
+                            fineReferenceHighDifferenceRaw
+                        )
+                        const fineValidationDifferenceRaw = @fineValidationSize - @currentValidationSize
+                        const fineValidationDifference = calculate(
+                            "abs(x)",
+                            fineValidationDifferenceRaw
+                        )
+                        const fineReferenceScoreRaw = fineReferenceLowDifference + fineReferenceHighDifference
+                        @fineHashBonus = 0
+                        if @fineReferenceLowHash == @currentReferenceLowHash {
+                            const fineHashBonusAfterLowRaw = @fineHashBonus + 500
+                            @fineHashBonus = fineHashBonusAfterLowRaw
+                        }
+                        if @fineReferenceHighHash == @currentReferenceHighHash {
+                            const fineHashBonusAfterHighRaw = @fineHashBonus + 500
+                            @fineHashBonus = fineHashBonusAfterHighRaw
+                        }
+                        if @fineValidationHash == @currentValidationHash {
+                            const fineHashBonusAfterValidationRaw = @fineHashBonus + 500
+                            @fineHashBonus = fineHashBonusAfterValidationRaw
+                        }
+                            const fineScoreBeforeHashRaw = fineReferenceScoreRaw + fineValidationDifference
+                            const fineScoreRaw = fineScoreBeforeHashRaw - @fineHashBonus
+                            @fineScore = fineScoreRaw
+                            const nextFineCountRaw = @fineEvaluationCount + 1
+                            @fineEvaluationCount = nextFineCountRaw
+
+                            if @fineScore < @fineBestScore {
+                                @fineSecondScore = @fineBestScore
+                                @fineSecondShift = @fineBestShift
+                                @fineBestScore = @fineScore
+                                @fineBestShift = @fineShift
+                            } else {
+                                if @fineScore < @fineSecondScore {
+                                    @fineSecondScore = @fineScore
+                                    @fineSecondShift = @fineShift
+                                }
+                            }
+
+                            if @fineHashBonus == 1500 {
+                                @fineExactFound = 1
+                            }
+                        }
+                    }
+
+                    const nextFineShiftRaw = @fineShift + 1
+                    @fineShift = nextFineShiftRaw
+                }
+            }
+
+            @lastBestScore = @fineBestScore
+            @lastSecondScore = @fineSecondScore
+            @lastDetectedShift = @fineBestShift
+            @lastCoarseCount = @coarseEvaluationCount
+            @lastFineCount = @fineEvaluationCount
+            @lastTextMode = @textMode
+            @lastOCRFound = @ocrCenterFound
+            @lastExactFound = @fineExactFound
+            const scoreMarginRaw = @fineSecondScore - @fineBestScore
+            @scoreMargin = scoreMarginRaw
+            @fineConfidence = 0
+
+            if @textMode == 1 {
+                if @ocrCenterFound == 1 {
+                    if @fineBestScore <= 200 {
+                        @fineConfidence = 1
+                    }
+                } else {
+                    // Without OCR, accept dense text only when all three
+                    // downsampled image fingerprints match exactly.
+                    if @fineExactFound == 1 {
+                        @fineConfidence = 1
+                    }
+                }
+            } else {
+                if @fineBestScore <= 200 {
+                    if @scoreMargin >= 1 {
+                        @fineConfidence = 1
+                    }
+                }
+            }
+
+            if @fineConfidence == 1 {
+                @selectedSeamCut = @baseContentEnd
+
+                if @textMode == 1 {
+                    @seamGapBestSize = 999999
+                    const seamGapStartRaw = @baseContentEnd - @seamGapSpan
+                    @seamGapCandidateY = round(
+                        seamGapStartRaw,
+                        "Integer"
+                    )
+
+                    repeat seamGapIndex for @seamGapCount {
+                        const seamGapCandidateEndRaw = @seamGapCandidateY + @seamGapBandHeight
+                        @seamGapCandidateEnd = round(
+                            seamGapCandidateEndRaw,
+                            "Integer"
+                        )
+                        const seamGapTop = cropImage(
+                            @previousAnalysis,
+                            "{@innerWidth}",
+                            "{@seamGapCandidateEnd}",
+                            "Top Left"
+                        )
+                        const seamGapBand = cropImage(
+                            seamGapTop,
+                            "{@innerWidth}",
+                            "{@seamGapBandHeight}",
+                            "Bottom Left"
+                        )
+                        const seamGapSmall = resizeImage(
+                            seamGapBand,
+                            "192",
+                            "4"
+                        )
+                        const seamGapJPEG = convertToJPEG(
+                            seamGapSmall,
+                            0.50,
+                            false
+                        )
+                        const seamGapSizeValue = getImageDetail(
+                            seamGapJPEG,
+                            "File Size"
+                        )
+                        @seamGapSize = number(seamGapSizeValue)
+
+                        if @seamGapSize < @seamGapBestSize {
+                            @seamGapBestSize = @seamGapSize
+                            @selectedSeamCut = @seamGapCandidateY
+                        }
+
+                        const nextSeamGapCandidateYRaw = @seamGapCandidateY + @seamGapStep
+                        @seamGapCandidateY = round(
+                            nextSeamGapCandidateYRaw,
+                            "Integer"
+                        )
+                    }
+                }
+
+                @detectedShifts += @fineBestShift
+                @detectedCuts += @selectedSeamCut
+            } else {
+                @allSeamsValid = 0
+                @failedScreenIndex = @screenIndex
+            }
+
+            @previousOriginal = @currentOriginal
+            @previousAnalysis = @currentAnalysis
+        }
+    }
+}
+
+// Never save a partial result. Both seams must have produced a displacement.
+const expectedSeamCountRaw = @segmentCount - 1
+@expectedSeamCount = round(expectedSeamCountRaw, "Integer")
+const actualSeamCountValue = count(@detectedShifts, "Items")
+@actualSeamCount = number(actualSeamCountValue)
+if @actualSeamCount != @expectedSeamCount {
+    @allSeamsValid = 0
+}
+
+if @allSeamsValid == 1 {
+    if @largestBottomCut == 0 {
+        @largestBottomCut = @bottomBandHeight
+    }
+
+    const contentEndRaw = @screenHeight - @largestBottomCut
+    @contentEnd = round(contentEndRaw, "Integer")
+    @pieces = []
+    const firstCutValue = getListItem(
+        @detectedCuts,
+        1
+    )
+    @firstCut = number(firstCutValue)
+    const firstWithoutBottom = cropImage(
+        @firstImage,
+        "{@screenWidth}",
+        "{@firstCut}",
+        "Top Left"
+    )
+    @pieces += firstWithoutBottom
+
+    @buildIndex = 0
+    for buildScreenValue in @screens {
+        const nextBuildIndexRaw = @buildIndex + 1
+        @buildIndex = nextBuildIndexRaw
+
+        if @buildIndex > 1 {
+            @buildScreen = @buildScreenValue
+            const shiftListIndexRaw = @buildIndex - 1
+            @shiftListIndex = round(shiftListIndexRaw, "Integer")
+            const buildShiftValue = getListItem(
+                @detectedShifts,
+                @shiftListIndex
+            )
+            @buildShift = number(buildShiftValue)
+            const previousCutValue = getListItem(
+                @detectedCuts,
+                @shiftListIndex
+            )
+            @previousCut = number(previousCutValue)
+            const buildStartYRaw = @previousCut - @buildShift
+            @buildStartY = round(buildStartYRaw, "Integer")
+            @isFinalBuildScreen = 0
+
+            if @buildIndex == @segmentCount {
+                @isFinalBuildScreen = 1
+            }
+
+            if @isFinalBuildScreen == 1 {
+                const finalPieceHeightRaw = @screenHeight - @buildStartY
+                @finalPieceHeight = round(
+                    finalPieceHeightRaw,
+                    "Integer"
+                )
+                const finalPiece = cropImage(
+                    @buildScreen,
+                    "{@screenWidth}",
+                    "{@finalPieceHeight}",
+                    "Bottom Left"
+                )
+                @pieces += finalPiece
+            } else {
+                const nextCutValue = getListItem(
+                    @detectedCuts,
+                    @buildIndex
+                )
+                @nextCut = number(nextCutValue)
+                const middlePieceHeightRaw = @nextCut - @buildStartY
+                @middlePieceHeight = round(
+                    middlePieceHeightRaw,
+                    "Integer"
+                )
+                const middleUntilNextCut = cropImage(
+                    @buildScreen,
+                    "{@screenWidth}",
+                    "{@nextCut}",
+                    "Top Left"
+                )
+                const middlePiece = cropImage(
+                    middleUntilNextCut,
+                    "{@screenWidth}",
+                    "{@middlePieceHeight}",
+                    "Bottom Left"
+                )
+                @pieces += middlePiece
+            }
+        }
+    }
+
+    const combinedImage = combineImagesIOS26(
+        @pieces,
+        "Vertically",
+        0
+    )
+    const longScreenshot = convertImage(
+        combinedImage,
+        "PNG",
+        1.0,
+        false
+    )
+    savePhoto(longScreenshot)
+
+    const bottomPercentRaw = @largestBottomCut / @screenHeight
+    const bottomPercentScaledRaw = bottomPercentRaw * 100
+    @bottomPercent = round(bottomPercentScaledRaw, "Integer")
+    vibrate()
+    wait(0.08)
+    vibrate()
+    showNotification(
+        "已保存 PNG。位移：{@detectedShifts}；接缝：{@detectedCuts}；文字校验：{@lastTextMode}。",
+        "文字容错长截图完成",
+        true
+    )
+} else {
+    @rawPNGs = []
+    for rawScreenValue in @screens {
+        const rawPNG = convertImage(
+            @rawScreenValue,
+            "PNG",
+            1.0,
+            false
+        )
+        @rawPNGs += rawPNG
+    }
+    savePhoto(@rawPNGs)
+
+    vibrate()
+    wait(0.08)
+    vibrate()
+    wait(0.08)
+    vibrate()
+    showNotification(
+        "失败段：{@failedScreenIndex}；最佳/次佳：{@lastBestScore}/{@lastSecondScore}；位移：{@lastDetectedShift}；扫描：{@lastCoarseCount}/{@lastFineCount}；文字/OCR/精确：{@lastTextMode}/{@lastOCRFound}/{@lastExactFound}。三张原始 PNG 已保存。",
+        "文字容错版诊断",
+        true
+    )
+}
