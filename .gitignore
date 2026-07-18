@@ -2,3 +2,5 @@
 *.unsigned.shortcut
 *_unsigned.shortcut
 build/
+__pycache__/
+src/*.shortcut

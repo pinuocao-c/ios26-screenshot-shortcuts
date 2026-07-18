@@ -43,6 +43,17 @@ python tools/sign-via-playground.py \
   src/长截图文字容错版3段_unsigned.shortcut \
   dist/long-screenshot.shortcut \
   --name 长截图文字容错版3段
+
+# 宽范围精确测试候选
+cherri src/control-center-long-screenshot-pyramid-exact.cherri --skip-sign
+python tools/audit-shortcut.py src/长截图精确快版3段_unsigned.shortcut
+python tools/sign-via-playground.py \
+  src/长截图精确快版3段_unsigned.shortcut \
+  dist/long-screenshot-pyramid-exact-test.shortcut \
+  --name 长截图精确快版3段
+python tools/audit-shortcut.py \
+  src/长截图精确快版3段_unsigned.shortcut \
+  --signed dist/long-screenshot-pyramid-exact-test.shortcut
 ```
 
 脚本调用 Cherri Playground 网页所使用的签名接口，并检查返回文件具有 Apple AEA 容器头。签名服务会接收快捷指令结构；运行快捷指令时不会再连接该服务。对于正式或隐私敏感项目，优先使用自己的 Mac 或 Apple 设备完成签名。
@@ -61,4 +72,5 @@ python tools/sign-via-playground.py \
 - 从控制中心运行“截图”，验证“隐藏控制中心”操作会先收起控制中心。
 - 在“设置”列表和连续文字页分别测试三屏长截图，检查两处接缝；三震后再离开原页面。
 - 解析未签名 plist，确认控制流闭合、无未知操作、无“每次询问”占位。
+- 使用四类页面素材，在 8%–74% 范围内按 1% 步长执行连续位移回归。
 - 计算发布文件的 SHA-256，并把校验值写入 Release 说明。
