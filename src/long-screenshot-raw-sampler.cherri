@@ -1,0 +1,70 @@
+/*
+Collect exactly three full-resolution screenshots for offline seam analysis.
+
+This diagnostic shortcut deliberately performs no matching or stitching. It
+uses the same control-center dismissal, vibration timing and manual gestures as
+the production shortcut, then saves the three PNG originals in capture order.
+*/
+
+#define name 长截图原始样本采集3段
+#define color blue
+#define glyph crop
+#define version 26
+
+#include 'actions/device'
+#include 'actions/images'
+#include 'actions/media'
+#include 'actions/photos'
+
+action 'com.apple.ShortcutsActions.ShowControlCenterAction' hideControlCenter() {
+    "operation": "hide"
+}
+
+@segmentCount = 3
+
+hideControlCenter()
+wait(1.00)
+
+@screens = []
+const firstCapture = takeScreenshot()
+@screens += firstCapture
+
+const remainingCaptures = @segmentCount - 1
+repeat captureIndex for remainingCaptures {
+    // Double vibration: drag upward and keep holding.
+    vibrate()
+    wait(0.10)
+    vibrate()
+    wait(1.20)
+
+    // Single vibration: release; capture after scrolling has stopped.
+    vibrate()
+    wait(0.70)
+    const nextCapture = takeScreenshot()
+    @screens += nextCapture
+    wait(0.25)
+}
+
+vibrate()
+wait(0.08)
+vibrate()
+wait(0.08)
+vibrate()
+
+@rawPNGs = []
+for rawScreenValue in @screens {
+    const rawPNG = convertImage(
+        @rawScreenValue,
+        "PNG",
+        1.0,
+        false
+    )
+    @rawPNGs += rawPNG
+}
+savePhoto(@rawPNGs)
+
+showNotification(
+    "最新三张 PNG 就是本次原始样本，请按拍摄时间顺序发送。",
+    "三张原始截图已保存",
+    true
+)

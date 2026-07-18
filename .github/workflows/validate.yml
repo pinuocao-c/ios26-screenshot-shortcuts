@@ -29,9 +29,15 @@ jobs:
           "$CHERRI" src/control-center-screenshot.cherri --skip-sign --no-ansi
           "$CHERRI" src/control-center-auto-dismiss-screenshot.cherri --skip-sign --no-ansi
           "$CHERRI" src/safari-full-page.cherri --skip-sign --no-ansi
+          "$CHERRI" src/control-center-long-screenshot-pyramid-exact.cherri --skip-sign --no-ansi
           test -s "src/控制中心截图_unsigned.shortcut"
           test -s "src/截图_unsigned.shortcut"
           test -s "src/Safari 网页长截图_unsigned.shortcut"
+          test -s "src/长截图精确快版3段_unsigned.shortcut"
+
+      - name: Audit long-screenshot workflow structure
+        run: |
+          python tools/audit-shortcut.py "src/长截图精确快版3段_unsigned.shortcut"
 
       - name: Remove generated validation files
         run: rm -f src/*_unsigned.shortcut
